@@ -1,9 +1,9 @@
 package com.bfe.booster
 
-import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
@@ -29,7 +29,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private val Background = Color(0xFF070B10)
@@ -48,59 +51,131 @@ data class InstalledApp(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         setContent {
             BFEApp()
         }
     }
 }
 
+private suspend fun loadInstalledApps(
+    context: Context
+): List<InstalledApp> = withContext(Dispatchers.IO) {
+
+    val pm = context.packageManager
+
+    val intent = Intent(Intent.ACTION_MAIN).apply {
+        addCategory(Intent.CATEGORY_LAUNCHER)
+    }
+
+    pm.queryIntentActivities(intent, 0)
+        .mapNotNull { resolve ->
+            try {
+                val info = resolve.activityInfo
+
+                val name = resolve.loadLabel(pm).toString()
+                val drawable = resolve.loadIcon(pm)
+
+                InstalledApp(
+                    name = name,
+                    packageName = info.packageName,
+                    icon = drawable.toSmallBitmap()
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+        .distinctBy { it.packageName }
+        .sortedBy {
+            it.name.lowercase(Locale.getDefault())
+        }
+}
+
+private fun Drawable.toSmallBitmap(): Bitmap {
+    val bitmap = Bitmap.createBitmap(
+        72,
+        72,
+        Bitmap.Config.ARGB_8888
+    )
+
+    val canvas = Canvas(bitmap)
+
+    setBounds(0, 0, 72, 72)
+    draw(canvas)
+
+    return bitmap
+}
+
 @Composable
 fun BFEApp() {
-    val context = LocalContext.current
-    var selectedTab by remember { mutableStateOf("Início") }
-    var apps by remember { mutableStateOf(emptyList<InstalledApp>()) }
-    var search by remember { mutableStateOf("") }
-    var selectedApp by remember { mutableStateOf<InstalledApp?>(null) }
-    var optimizing by remember { mutableStateOf(false) }
-    var progress by remember { mutableIntStateOf(0) }
-    var optimizationFinished by remember { mutableStateOf(false) }
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
 
-    fun loadApps() {
-        val intent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
+    var selectedTab by remember {
+        mutableStateOf("Início")
+    }
 
-        apps = context.packageManager
-            .queryIntentActivities(intent, 0)
-            .mapNotNull { resolve ->
-                try {
-                    val info = resolve.activityInfo
-                    val drawable = resolve.loadIcon(context.packageManager)
-                    InstalledApp(
-                        name = resolve.loadLabel(context.packageManager).toString(),
-                        packageName = info.packageName,
-                        icon = drawable.toBitmap()
-                    )
-                } catch (_: Exception) {
-                    null
-                }
+    var apps by remember {
+        mutableStateOf(emptyList<InstalledApp>())
+    }
+
+    var search by remember {
+        mutableStateOf("")
+    }
+
+    var selectedApp by remember {
+        mutableStateOf<InstalledApp?>(null)
+    }
+
+    var loadingApps by remember {
+        mutableStateOf(true)
+    }
+
+    var loadError by remember {
+        mutableStateOf(false)
+    }
+
+    var optimizing by remember {
+        mutableStateOf(false)
+    }
+
+    var progress by remember {
+        mutableIntStateOf(0)
+    }
+
+    var optimizationFinished by remember {
+        mutableStateOf(false)
+    }
+
+    fun refreshApps() {
+        scope.launch {
+            loadingApps = true
+            loadError = false
+
+            try {
+                apps = loadInstalledApps(context)
+            } catch (_: Exception) {
+                loadError = true
+            } finally {
+                loadingApps = false
             }
-            .distinctBy { it.packageName }
-            .sortedBy { it.name.lowercase(Locale.getDefault()) }
+        }
     }
 
     LaunchedEffect(Unit) {
-        loadApps()
+        refreshApps()
     }
 
     LaunchedEffect(optimizing) {
         if (optimizing) {
             progress = 0
             optimizationFinished = false
+
             while (progress < 100) {
-                delay(35)
-                progress = (progress + 2).coerceAtMost(100)
+                delay(50)
+                progress = (progress + 5).coerceAtMost(100)
             }
+
             optimizing = false
             optimizationFinished = true
         }
@@ -119,28 +194,44 @@ fun BFEApp() {
             modifier = Modifier.fillMaxSize(),
             color = Background
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier.fillMaxSize()
+            ) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
                     if (selectedApp != null) {
+                        val app = selectedApp!!
+
                         AppDetails(
-                            app = selectedApp!!,
+                            app = app,
                             progress = progress,
                             optimizing = optimizing,
                             finished = optimizationFinished,
-                            onBack = { selectedApp = null },
+                            onBack = {
+                                selectedApp = null
+                            },
                             onOptimize = {
                                 optimizationFinished = false
                                 optimizing = true
                             },
                             onLaunch = {
-                                val launchIntent = context.packageManager
-                                    .getLaunchIntentForPackage(selectedApp!!.packageName)
-                                if (launchIntent != null) {
-                                    context.startActivity(launchIntent)
+                                try {
+                                    val launchIntent =
+                                        context.packageManager
+                                            .getLaunchIntentForPackage(
+                                                app.packageName
+                                            )
+
+                                    if (launchIntent != null) {
+                                        launchIntent.addFlags(
+                                            Intent.FLAG_ACTIVITY_NEW_TASK
+                                        )
+                                        context.startActivity(launchIntent)
+                                    }
+                                } catch (_: Exception) {
                                 }
                             }
                         )
@@ -149,15 +240,26 @@ fun BFEApp() {
                             "Início" -> Dashboard(
                                 context = context,
                                 appCount = apps.size,
-                                onOpenApps = { selectedTab = "Jogos" }
+                                loadingApps = loadingApps,
+                                onOpenApps = {
+                                    selectedTab = "Jogos"
+                                }
                             )
 
                             "Jogos" -> AppLibrary(
                                 apps = apps,
                                 search = search,
-                                onSearch = { search = it },
-                                onRefresh = { loadApps() },
-                                onSelect = { selectedApp = it }
+                                loading = loadingApps,
+                                error = loadError,
+                                onSearch = {
+                                    search = it
+                                },
+                                onRefresh = {
+                                    refreshApps()
+                                },
+                                onSelect = {
+                                    selectedApp = it
+                                }
                             )
 
                             "Diagnóstico" -> Diagnostics(context)
@@ -169,7 +271,12 @@ fun BFEApp() {
                     containerColor = Color(0xFF0B121B),
                     contentColor = Neon
                 ) {
-                    listOf("Início", "Jogos", "Diagnóstico").forEach { tab ->
+                    listOf(
+                        "Início",
+                        "Jogos",
+                        "Diagnóstico"
+                    ).forEach { tab ->
+
                         NavigationBarItem(
                             selected = selectedTab == tab,
                             onClick = {
@@ -208,9 +315,12 @@ fun BFEApp() {
 fun Dashboard(
     context: Context,
     appCount: Int,
+    loadingApps: Boolean,
     onOpenApps: () -> Unit
 ) {
-    val memory = remember { getMemoryInfo(context) }
+    val memory = remember {
+        getMemoryInfo(context)
+    }
 
     Column(
         modifier = Modifier
@@ -234,37 +344,66 @@ fun Dashboard(
 
         Spacer(Modifier.height(28.dp))
 
-        Text("Olá, jogador.", color = TextWhite, fontSize = 25.sp,
-            fontWeight = FontWeight.Bold)
+        Text(
+            "Olá, jogador.",
+            color = TextWhite,
+            fontSize = 25.sp,
+            fontWeight = FontWeight.Bold
+        )
 
-        Text("Seu centro de controle está pronto.",
-            color = Muted, fontSize = 13.sp)
+        Text(
+            "Seu centro de controle está pronto.",
+            color = Muted,
+            fontSize = 13.sp
+        )
 
         Spacer(Modifier.height(24.dp))
 
-        InfoCard("APLICATIVOS ENCONTRADOS", "$appCount", "Aplicativos com atalho disponível")
+        InfoCard(
+            "APLICATIVOS ENCONTRADOS",
+            if (loadingApps) "..." else "$appCount",
+            if (loadingApps) {
+                "Carregando biblioteca..."
+            } else {
+                "Aplicativos com atalho disponível"
+            }
+        )
 
         Spacer(Modifier.height(12.dp))
 
-        InfoCard("MEMÓRIA RAM TOTAL", memory.first, memory.second)
+        InfoCard(
+            "MEMÓRIA RAM TOTAL",
+            memory.first,
+            memory.second
+        )
 
         Spacer(Modifier.height(20.dp))
 
         Button(
             onClick = onOpenApps,
-            modifier = Modifier.fillMaxWidth().height(54.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Neon,
                 contentColor = Color.Black
             ),
             shape = RoundedCornerShape(14.dp)
         ) {
-            Text("ABRIR BIBLIOTECA", fontWeight = FontWeight.Bold)
+            Text(
+                "ABRIR BIBLIOTECA",
+                fontWeight = FontWeight.Bold
+            )
         }
 
         Spacer(Modifier.height(24.dp))
 
-        Text("BFE SYSTEM", color = Green, fontWeight = FontWeight.Bold)
+        Text(
+            "BFE SYSTEM",
+            color = Green,
+            fontWeight = FontWeight.Bold
+        )
+
         Text(
             "Sistema inicializado. Diagnóstico disponível.",
             color = Muted,
@@ -274,17 +413,41 @@ fun Dashboard(
 }
 
 @Composable
-fun InfoCard(title: String, value: String, subtitle: String) {
+fun InfoCard(
+    title: String,
+    value: String,
+    subtitle: String
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(SurfaceDark, RoundedCornerShape(16.dp))
+            .background(
+                SurfaceDark,
+                RoundedCornerShape(16.dp)
+            )
             .padding(18.dp)
     ) {
-        Text(title, color = Muted, fontSize = 10.sp, letterSpacing = 1.sp)
+        Text(
+            title,
+            color = Muted,
+            fontSize = 10.sp,
+            letterSpacing = 1.sp
+        )
+
         Spacer(Modifier.height(8.dp))
-        Text(value, color = Neon, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text(subtitle, color = Muted, fontSize = 11.sp)
+
+        Text(
+            value,
+            color = Neon,
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Text(
+            subtitle,
+            color = Muted,
+            fontSize = 11.sp
+        )
     }
 }
 
@@ -292,13 +455,17 @@ fun InfoCard(title: String, value: String, subtitle: String) {
 fun AppLibrary(
     apps: List<InstalledApp>,
     search: String,
+    loading: Boolean,
+    error: Boolean,
     onSearch: (String) -> Unit,
     onRefresh: () -> Unit,
     onSelect: (InstalledApp) -> Unit
 ) {
-    val filtered = apps.filter {
-        it.name.contains(search, ignoreCase = true) ||
-            it.packageName.contains(search, ignoreCase = true)
+    val filtered = remember(apps, search) {
+        apps.filter {
+            it.name.contains(search, ignoreCase = true) ||
+                it.packageName.contains(search, ignoreCase = true)
+        }
     }
 
     Column(
@@ -306,10 +473,18 @@ fun AppLibrary(
             .fillMaxSize()
             .padding(16.dp)
     ) {
-        Text("BIBLIOTECA", color = Neon, fontSize = 24.sp,
-            fontWeight = FontWeight.Black)
+        Text(
+            "BIBLIOTECA",
+            color = Neon,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Black
+        )
 
-        Text("${apps.size} aplicativos encontrados", color = Muted, fontSize = 12.sp)
+        Text(
+            "${apps.size} aplicativos encontrados",
+            color = Muted,
+            fontSize = 12.sp
+        )
 
         Spacer(Modifier.height(16.dp))
 
@@ -323,44 +498,123 @@ fun AppLibrary(
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .background(SurfaceDark, RoundedCornerShape(12.dp))
+                .background(
+                    SurfaceDark,
+                    RoundedCornerShape(12.dp)
+                )
                 .padding(16.dp),
             decorationBox = { inner ->
                 if (search.isEmpty()) {
-                    Text("Pesquisar aplicativo...", color = Muted)
+                    Text(
+                        "Pesquisar aplicativo...",
+                        color = Muted
+                    )
                 }
+
                 inner()
             }
         )
 
-        TextButton(onClick = onRefresh) {
-            Text("ATUALIZAR LISTA", color = Neon)
+        TextButton(
+            onClick = onRefresh,
+            enabled = !loading
+        ) {
+            Text(
+                if (loading) "CARREGANDO..." else "ATUALIZAR LISTA",
+                color = Neon
+            )
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            items(filtered, key = { it.packageName }) { app ->
-                Row(
+        when {
+            loading -> {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(SurfaceDark, RoundedCornerShape(14.dp))
-                        .clickable { onSelect(app) }
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Image(
-                        bitmap = app.icon.asImageBitmap(),
-                        contentDescription = app.name,
-                        modifier = Modifier.size(42.dp)
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator(color = Neon)
 
-                    Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.height(12.dp))
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(app.name, color = TextWhite, fontWeight = FontWeight.Bold)
-                        Text(app.packageName, color = Muted, fontSize = 10.sp)
+                        Text(
+                            "Carregando aplicativos...",
+                            color = Muted
+                        )
                     }
+                }
+            }
 
-                    Text("›", color = Neon, fontSize = 26.sp)
+            error -> {
+                Text(
+                    "Não foi possível carregar os aplicativos. Tente atualizar.",
+                    color = Color.Red
+                )
+            }
+
+            filtered.isEmpty() -> {
+                Text(
+                    "Nenhum aplicativo encontrado.",
+                    color = Muted
+                )
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    items(
+                        filtered,
+                        key = { it.packageName }
+                    ) { app ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    SurfaceDark,
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .clickable {
+                                    onSelect(app)
+                                }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Image(
+                                bitmap = app.icon.asImageBitmap(),
+                                contentDescription = app.name,
+                                modifier = Modifier.size(42.dp)
+                            )
+
+                            Spacer(Modifier.width(12.dp))
+
+                            Column(
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    app.name,
+                                    color = TextWhite,
+                                    fontWeight = FontWeight.Bold
+                                )
+
+                                Text(
+                                    app.packageName,
+                                    color = Muted,
+                                    fontSize = 10.sp
+                                )
+                            }
+
+                            Text(
+                                "›",
+                                color = Neon,
+                                fontSize = 26.sp
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -378,7 +632,9 @@ fun AppDetails(
     onLaunch: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(20.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
     ) {
         TextButton(onClick = onBack) {
             Text("← VOLTAR", color = Neon)
@@ -394,15 +650,30 @@ fun AppDetails(
 
         Spacer(Modifier.height(12.dp))
 
-        Text(app.name, color = TextWhite, fontSize = 25.sp,
-            fontWeight = FontWeight.Bold)
+        Text(
+            app.name,
+            color = TextWhite,
+            fontSize = 25.sp,
+            fontWeight = FontWeight.Bold
+        )
 
-        Text(app.packageName, color = Muted, fontSize = 11.sp)
+        Text(
+            app.packageName,
+            color = Muted,
+            fontSize = 11.sp
+        )
 
         Spacer(Modifier.height(30.dp))
 
-        InfoCard("DIAGNÓSTICO BFE", if (finished) "100%" else "$progress%",
-            if (finished) "Verificação concluída" else "Aguardando diagnóstico")
+        InfoCard(
+            "DIAGNÓSTICO BFE",
+            if (finished) "100%" else "$progress%",
+            if (finished) {
+                "Verificação concluída"
+            } else {
+                "Aguardando diagnóstico"
+            }
+        )
 
         Spacer(Modifier.height(16.dp))
 
@@ -430,20 +701,26 @@ fun AppDetails(
         Button(
             onClick = onOptimize,
             enabled = !optimizing,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Neon,
                 contentColor = Color.Black
             )
         ) {
-            Text(if (optimizing) "ANALISANDO..." else "OTIMIZAR AGORA")
+            Text(
+                if (optimizing) "ANALISANDO..." else "OTIMIZAR AGORA"
+            )
         }
 
         Spacer(Modifier.height(10.dp))
 
         OutlinedButton(
             onClick = onLaunch,
-            modifier = Modifier.fillMaxWidth().height(52.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
         ) {
             Text("JOGAR", color = Green)
         }
@@ -452,55 +729,79 @@ fun AppDetails(
 
 @Composable
 fun Diagnostics(context: Context) {
-    val memory = remember { getMemoryInfo(context) }
+    val memory = remember {
+        getMemoryInfo(context)
+    }
+
     val storage = remember {
         val stat = StatFs(context.filesDir.path)
+
         val total = stat.totalBytes / (1024L * 1024L * 1024L)
         val free = stat.availableBytes / (1024L * 1024L * 1024L)
+
         "$free GB livres de $total GB"
     }
 
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
-        Text("DIAGNÓSTICO", color = Neon, fontSize = 24.sp,
-            fontWeight = FontWeight.Black)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
+    ) {
+        Text(
+            "DIAGNÓSTICO",
+            color = Neon,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Black
+        )
 
         Spacer(Modifier.height(20.dp))
 
-        InfoCard("MEMÓRIA RAM", memory.first, memory.second)
+        InfoCard(
+            "MEMÓRIA RAM",
+            memory.first,
+            memory.second
+        )
 
         Spacer(Modifier.height(12.dp))
 
-        InfoCard("ARMAZENAMENTO", storage, "Espaço disponível para o usuário")
+        InfoCard(
+            "ARMAZENAMENTO",
+            storage,
+            "Espaço disponível para o usuário"
+        )
 
         Spacer(Modifier.height(12.dp))
 
-        InfoCard("DISPOSITIVO", android.os.Build.MODEL,
-            "Android ${android.os.Build.VERSION.RELEASE}")
+        InfoCard(
+            "DISPOSITIVO",
+            android.os.Build.MODEL,
+            "Android ${android.os.Build.VERSION.RELEASE}"
+        )
 
         Spacer(Modifier.height(20.dp))
 
-        Text("Informações fornecidas pelo Android.",
-            color = Muted, fontSize = 11.sp)
+        Text(
+            "Informações fornecidas pelo Android.",
+            color = Muted,
+            fontSize = 11.sp
+        )
     }
 }
 
 fun getMemoryInfo(context: Context): Pair<String, String> {
-    val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+    val manager = context.getSystemService(
+        Context.ACTIVITY_SERVICE
+    ) as ActivityManager
+
     val info = ActivityManager.MemoryInfo()
+
     manager.getMemoryInfo(info)
 
     val total = info.totalMem / (1024L * 1024L * 1024L)
     val available = info.availMem / (1024L * 1024L * 1024L)
 
-    return Pair("$total GB", "$available GB disponíveis no momento")
-}
-
-fun Drawable.toBitmap(): Bitmap {
-    val width = if (intrinsicWidth > 0) intrinsicWidth else 96
-    val height = if (intrinsicHeight > 0) intrinsicHeight else 96
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    setBounds(0, 0, canvas.width, canvas.height)
-    draw(canvas)
-    return bitmap
+    return Pair(
+        "$total GB",
+        "$available GB disponíveis no momento"
+    )
 }

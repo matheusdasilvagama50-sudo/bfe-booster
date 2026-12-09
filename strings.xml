@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BFE Booster</string>
+    <string name="bfe_notification_title">BFE Booster — Menu Flutuante Ativo</string>
+    <string name="bfe_notification_text">Toque para abrir o BFE Booster ou use a bolha na tela.</string>
+</resources>

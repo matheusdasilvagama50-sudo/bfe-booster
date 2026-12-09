@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BFE Booster — Download Oficial</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-grid"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <svg class="logo-svg" viewBox="0 0 108 108" width="38" height="38" aria-hidden="true">
+        <polygon points="54,10 88,24 84,64 54,96 24,64 20,24" fill="#07152b" stroke="#00d8ff" stroke-width="4"/>
+        <polygon points="58,28 36,57 52,57 48,79 72,49 56,49" fill="#00d8ff"/>
+      </svg>
+      <span class="brand-name">BFE BOOSTER</span>
+    </div>
+    <span class="badge" id="app-version">v1.0.0</span>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <p class="eyebrow">ANDROID NATIVE • KOTLIN &amp; JETPACK COMPOSE</p>
+      <h1>Otimize sua experiência de jogo</h1>
+      <p class="subtitle">
+        Utilitário Android em tema escuro azul-e-preto com diagnóstico real do aparelho,
+        análise de memória e armazenamento, menu flutuante de alternância rápida e atalhos
+        para Discord e Roblox.
+      </p>
+      <div class="cta-row">
+        <a id="download-apk-btn" class="btn-primary" href="#" download>
+          Baixar APK
+        </a>
+        <a class="btn-secondary" href="#funcionalidades">Ver funcionalidades</a>
+      </div>
+      <p class="url-hint">
+        Link configurado em <code>website/config.js</code>: <span id="current-url-preview"></span>
+      </p>
+    </section>
+
+    <section id="funcionalidades" class="features">
+      <h2>Funcionalidades Principais</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Lista e Pesquisa de Apps</h3>
+          <p>Identifica aplicativos iniciáveis instalados no Android com busca instantânea e atualização manual.</p>
+        </article>
+        <article class="card">
+          <h3>Diagnóstico Real por App</h3>
+          <p>Etapas transparentes de 0% a 100%, leitura real de RAM/armazenamento e limpeza segura do cache interno do app.</p>
+        </article>
+        <article class="card">
+          <h3>Menu Flutuante BFE</h3>
+          <p>Bolha arrastável sobre outros apps com acesso rápido ao Discord, Roblox, sequência Discord → Roblox e BFE Booster.</p>
+        </article>
+        <article class="card">
+          <h3>Diagnóstico do Celular</h3>
+          <p>Monitora memória RAM total/disponível, espaço livre, estado da bateria, informações do dispositivo e permissões.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>BFE Booster • Projeto Android Nativo • Sem dependência de VPS ou banco de dados.</p>
+  </footer>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
